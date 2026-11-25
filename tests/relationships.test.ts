@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 import { Model, hasMany, hasOne, relation } from '../src/index.js'
 
 class A extends Model {
@@ -20,10 +20,10 @@ class B extends Model {
   @relation(() => A)
   declare optionalA?: A | null
 
-  @relation(() => A, { many: true })
+  @relation(() => [A])
   declare list: A[]
 
-  @relation(() => A, { many: true })
+  @relation(() => [A])
   collection = new Collection<A>()
 
   @Model.relation(() => A)
@@ -127,5 +127,149 @@ describe('Related', () => {
     expect(legacy.a).toBeInstanceOf(A)
     expect(legacy.list.at(0)).toBeInstanceOf(A)
     expect(Legacy.fromJSON({ a: null, list: null })).toMatchObject({ a: null, list: [] })
+  })
+})
+
+class Tree extends Model {
+  declare name: string
+
+  @relation(() => [A])
+  declare items: A[]
+
+  @relation(() => [A])
+  collection = new Collection<A>()
+
+  @relation(() => Tree)
+  declare parent: Tree | null
+
+  @relation(() => [Tree])
+  declare children: Tree[]
+}
+
+// An array relation that the data may leave out or send as null.
+class Nullable extends Model {
+  @relation(() => [A])
+  declare optional?: A[]
+
+  @relation(() => [A])
+  declare orUndefined: A[] | undefined
+
+  @relation(() => [A])
+  declare orNull: A[] | null
+
+  @relation(() => [A])
+  declare optionalOrNull?: A[] | null
+}
+
+class C extends Model {
+  declare c: string
+}
+
+// Compile-time checks: a relation whose cardinality or model doesn't match the property fails typecheck.
+export class Mismatched extends Model {
+  // @ts-expect-error an array property needs `() => [A]`
+  @relation(() => A)
+  declare forgotArray: A[]
+
+  // @ts-expect-error a nullable array property needs `() => [A]` too
+  @relation(() => A)
+  declare forgotArrayOrNull: A[] | null
+
+  // @ts-expect-error `() => [A]` needs an array property
+  @relation(() => [A])
+  declare single: A | null
+
+  // @ts-expect-error the `many` option is removed, use `() => [A]`
+  @relation(() => A, { many: true })
+  declare removedMany: A[]
+
+  // @ts-expect-error the property holds another model
+  @relation(() => [A])
+  declare otherModel: C[]
+}
+
+describe('Related with () => [Model], optional or nullable', () => {
+  it('leaves a property the data leaves out undefined', () => {
+    const model = Nullable.fromJSON({})
+
+    expect(model.optional).toBeUndefined()
+    expect(model.orUndefined).toBeUndefined()
+    expect(model.orNull).toBeUndefined()
+    expect(model.optionalOrNull).toBeUndefined()
+  })
+
+  it('maps null and undefined to an empty array', () => {
+    const model = Nullable.fromJSON({ optional: undefined, orUndefined: null, orNull: null, optionalOrNull: null })
+
+    expect(model.optional).toEqual([])
+    expect(model.orUndefined).toEqual([])
+    expect(model.orNull).toEqual([])
+    expect(model.optionalOrNull).toEqual([])
+  })
+
+  it('maps an array', () => {
+    const model = Nullable.fromJSON({ optional: [{ a: 'a' }], orNull: [{ a: 'a' }] })
+
+    expect(model.optional?.at(0)).toBeInstanceOf(A)
+    expect(model.orNull?.at(0)).toBeInstanceOf(A)
+  })
+
+  it('clears a filled array when merging null', () => {
+    const model = Nullable.fromJSON({ orNull: [{ a: 'a' }] })
+    const list = model.orNull
+
+    model.merge({ orNull: null })
+    expect(model.orNull).toEqual([])
+    expect(model.orNull).toBe(list)
+  })
+
+  it('keeps the declared types', () => {
+    expectTypeOf<Nullable['optional']>().toEqualTypeOf<A[] | undefined>()
+    expectTypeOf<Nullable['orNull']>().toEqualTypeOf<A[] | null>()
+    expectTypeOf<Nullable['optionalOrNull']>().toEqualTypeOf<A[] | null | undefined>()
+  })
+})
+
+describe('Related with () => [Model]', () => {
+  it('maps an array', () => {
+    const a = A.create({ a: 'a' })
+    const tree = Tree.fromJSON({ items: [{ a: 'a' }, a] })
+
+    expect(tree.items).toHaveLength(2)
+    expect(tree.items.at(0)).toBeInstanceOf(A)
+    expect(tree.items.at(1)).toBe(a)
+  })
+
+  it('maps null and undefined to an empty array', () => {
+    expect(Tree.fromJSON({ items: null }).items).toEqual([])
+    expect(Tree.fromJSON({ items: undefined }).items).toEqual([])
+  })
+
+  it('keeps a custom collection', () => {
+    const tree = Tree.create({ collection: [{ a: 'a' }] })
+
+    expect(tree.collection).toBeInstanceOf(Collection)
+    expect(tree.collection.at(0)).toBeInstanceOf(A)
+  })
+
+  it('relates a model to itself', () => {
+    const tree = Tree.fromJSON({ name: 'root', parent: { name: 'up' }, children: [{ name: 'leaf', children: [] }] })
+
+    expect(tree.parent).toBeInstanceOf(Tree)
+    expect(tree.children.at(0)).toBeInstanceOf(Tree)
+    expect(tree.children.at(0)?.children).toEqual([])
+  })
+
+  it('describes the relation', () => {
+    expect(Tree.$relations.get('items')).toMatchObject({ type: 'hasMany' })
+    expect(Tree.$relations.get('parent')).toMatchObject({ type: 'hasOne' })
+    expect(Tree.$relations.get('items')!.relatedModel()).toBe(A)
+    expect(B.$relations.get('list')).toMatchObject({ type: 'hasMany' })
+  })
+
+  it('serializes', () => {
+    const tree = Tree.fromJSON({ name: 'root', items: [{ a: 'a' }], children: [{ name: 'leaf' }] })
+
+    expect(JSON.parse(JSON.stringify(tree))).toMatchObject({ items: [{ a: 'a' }], children: [{ name: 'leaf' }] })
   })
 })

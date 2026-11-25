@@ -9,7 +9,7 @@ description: Read BEFORE using @outloud/model or creating API entity models. Cov
 
 - Use a model for API entities that need dates, relationships, getters or methods. Keep plain nested shapes as interfaces.
 - One model per file, in the feature's `models/` folder.
-- Declare data properties with `declare` and no initializer. Decorate only what converts: `@column.dateTime()`, `@column.date()`, `@relation(() => Role)`, `@relation(() => Comment, { many: true })`.
+- Declare data properties with `declare` and no initializer. Decorate only what converts: `@column.dateTime()`, `@column.date()`, `@relation(() => Role)`, `@relation(() => [Comment])`.
 - Map API data with `fromJSON(data)` and `fromArray(list)`, and pass `mapperJSON()` or `mapperArray()` where a function is expected, such as a `transform` option. Both handle `null`.
 - With generated API types, extend `Model.typed<Data>()` instead of declaring each property. `Omit` the properties the model declares with another type, such as dates and relationships.
 - `merge(values)` to update an instance, `clone()` for a copy to edit, `toJSON()` for plain data.

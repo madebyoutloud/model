@@ -1,34 +1,47 @@
 import type { ModelClass } from '../model.js'
 import type { OptionalTypedDecorator } from '../types.js'
 
-export interface RelationOptions<Many extends boolean = boolean> {
-  /** The property holds an array of related models. */
-  many?: Many
-}
+/**
+ * The related model, or a one-item tuple of it for an array of related models: `() => Model` or `() => [Model]`.
+ */
+export type RelationTarget = ModelClass | readonly [ModelClass]
 
-export type RelationDecorator = <
-  RelatedModel extends ModelClass,
-  Many extends boolean = false,
-  Result = InstanceType<RelatedModel>,
->(
-  model: () => RelatedModel,
-  options?: RelationOptions<Many>,
-) => OptionalTypedDecorator<Many extends true ? Result[] : Result | null>
+// An array property may also be typed `| null`, as generated API types often are. Data maps `null` to `[]`.
+type RelationValue<Target extends RelationTarget> = Target extends readonly [infer M extends ModelClass]
+  ? InstanceType<M>[] | null
+  : Target extends ModelClass
+    ? InstanceType<Target> | null
+    : never
+
+export type RelationDecorator = <Target extends RelationTarget>(
+  model: () => Target,
+) => OptionalTypedDecorator<RelationValue<Target>>
 
 /**
- * Creates the related model, or with `{ many: true }` an array of them, whenever the property is filled.
- * `null` and `undefined` become `null`, or an empty array with `many`.
+ * Creates the related model whenever the property is filled, or with `() => [Model]` an array of them.
+ * `null` and `undefined` become `null`, or an empty array for an array.
  */
-export const relation: RelationDecorator = (relatedModel, options = {}) => {
-  const many = options.many === true
+export const relation: RelationDecorator = (target) => {
+  // The thunk is resolved lazily: a model can relate to itself or to a model declared later in the file.
+  const resolve = () => {
+    const value = target()
+    return Array.isArray(value)
+      ? { model: (value as readonly [ModelClass])[0], many: true }
+      : { model: value as ModelClass, many: false }
+  }
 
-  return function decorateAsRelation(target, property: string) {
-    const Model = target.constructor as ModelClass
+  return function decorateAsRelation(prototype, property: string) {
+    const Model = prototype.constructor as ModelClass
     Model.$boot()
     Model.$addRelation(property, {
-      type: many ? 'hasMany' : 'hasOne',
-      relatedModel,
-      map: (value) => (many ? relatedModel().fromArray(value) : relatedModel().fromJSON(value)),
+      get type() {
+        return resolve().many ? 'hasMany' : 'hasOne'
+      },
+      relatedModel: () => resolve().model,
+      map: (value) => {
+        const { model, many } = resolve()
+        return many ? model.fromArray(value) : model.fromJSON(value)
+      },
     })
   }
 }
@@ -41,8 +54,8 @@ export function hasOne<RelatedModel extends ModelClass>(model: () => RelatedMode
 }
 
 /**
- * @deprecated Use `@relation(() => Model, { many: true })`.
+ * @deprecated Use `@relation(() => [Model])`.
  */
 export function hasMany<RelatedModel extends ModelClass>(model: () => RelatedModel) {
-  return relation(model, { many: true })
+  return relation(() => [model()] as const)
 }
